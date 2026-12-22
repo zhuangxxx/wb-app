@@ -1,0 +1,132 @@
+@import "tailwindcss";
+@plugin "daisyui" {
+  themes:
+    light --default,
+    dark --prefersdark;
+  logs: false;
+}
+
+/* Soft, theme-aware focus / selected states for all field-like controls.
+   Customizable <select> (appearance: base-select) keeps focus in a nested
+   control, so :focus-within / :open must be styled in addition to :focus. */
+:root {
+  --field-focus-border: color-mix(in oklab, var(--color-primary) 50%, transparent);
+  --field-focus-ring: color-mix(in oklab, var(--color-primary) 18%, transparent);
+  --field-focus-error-border: color-mix(in oklab, var(--color-error) 70%, transparent);
+  --field-focus-error-ring: color-mix(in oklab, var(--color-error) 18%, transparent);
+}
+
+.input,
+.select,
+.textarea,
+.file-input {
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.input:focus,
+.input:focus-within,
+.select:focus,
+.select:focus-within,
+.select:open,
+.textarea:focus,
+.textarea:focus-within,
+.file-input:focus,
+.file-input:focus-within {
+  outline: none;
+  outline-offset: 0;
+  --input-color: color-mix(in oklab, var(--color-primary) 55%, transparent);
+  border-color: var(--field-focus-border);
+  box-shadow: 0 0 0 3px var(--field-focus-ring);
+}
+
+.input.input-error:focus,
+.input.input-error:focus-within,
+.select.select-error:focus,
+.select.select-error:focus-within,
+.select.select-error:open,
+.textarea.textarea-error:focus,
+.textarea.textarea-error:focus-within,
+.file-input.file-input-error:focus,
+.file-input.file-input-error:focus-within {
+  --input-color: var(--field-focus-error-border);
+  border-color: var(--color-error);
+  box-shadow: 0 0 0 3px var(--field-focus-error-ring);
+}
+
+.select::picker(select) {
+  border-color: color-mix(in oklab, var(--color-base-content) 12%, transparent);
+  background-color: var(--color-base-100);
+  color: var(--color-base-content);
+  box-shadow:
+    0 0 0 1px color-mix(in oklab, var(--color-primary) 8%, transparent),
+    0 10px 24px color-mix(in oklab, var(--color-base-content) 12%, transparent);
+}
+
+.btn:focus-visible,
+.tab:focus-visible,
+.checkbox:focus-visible,
+.radio:focus-visible,
+.toggle:focus-visible,
+.range:focus-visible,
+.join-item:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-primary) 22%, transparent);
+}
+
+.menu {
+  --menu-active-bg: color-mix(in oklab, var(--color-primary) 12%, transparent);
+  --menu-active-fg: var(--color-primary);
+}
+
+.menu :where(li > :not(ul, menu, details).menu-active) {
+  box-shadow: none;
+  font-weight: 550;
+}
+
+.field-hint {
+  margin-top: 0.2rem;
+  font-size: 0.6875rem;
+  line-height: 1.2;
+  color: var(--color-error);
+}
+
+.card-body {
+  padding: 0.875rem 1rem;
+  gap: 0.75rem;
+}
+
+.modal-box {
+  padding: 1rem 1.1rem;
+}
+
+.stat {
+  padding: 0.75rem 1rem;
+}
+
+.stat-value {
+  font-size: 1.5rem;
+}
+
+.toolbar-select {
+  width: 8.5rem;
+}
+
+.table :is(th, td) {
+  white-space: nowrap;
+}
+
+.navbar-compact {
+  min-height: 2.75rem;
+  padding-block: 0.25rem;
+  padding-inline: 0.75rem;
+}
+
+.avatar-letter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  text-align: center;
+}

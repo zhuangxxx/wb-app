@@ -1,0 +1,15 @@
+---
+description: sqlc 生成模型命名：去掉数据库 t_/e_ 前缀后再映射到 Go 类型
+globs: sqlc.yaml,db/queries/**/*.sql,internal/store/sqlc/**/*.go,internal/handler/**/*.go,tools/sqlcstrip/**/*.go
+alwaysApply: false
+---
+
+# sqlc 模型命名
+
+- 库中的 `t_`、`e_` 前缀只用于区分业务对象与系统对象，不进入 Go 模型。
+- `sqlc generate` 之后必须再跑前缀剥离，由生成流程自动完成映射，不要手改 `internal/store/sqlc/`。
+- 表模型去掉 `T` 前缀：`t_user` → `User`，`t_user_company` → `UserCompany`，`t_sys_user` → `SysUser`。
+- 枚举去掉 `E` 前缀：`e_user_level` → `UserLevel`，空值包装类型同步为 `NullUserLevel`。
+- 去前缀后若枚举与表模型重名，表模型保留去前缀名，枚举自动加 `Kind` 后缀，例如 `UserRestrict` 与 `UserRestrictKind`。
+- 业务代码引用生成类型时使用去前缀后的名称，例如 `sqlc.User`、`sqlc.UserLevelL1`。
+- 重新生成时先执行 `sqlc generate`，再执行 `go run ./tools/sqlcstrip`。

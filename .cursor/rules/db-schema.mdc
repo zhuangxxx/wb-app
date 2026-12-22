@@ -1,0 +1,207 @@
+---
+description: 数据库建表与迁移标准（PostgreSQL + goose），新增或修改表、枚举、索引、约束时必须遵守
+globs: db/migrations/**/*.sql
+alwaysApply: false
+---
+
+# 数据库建表标准
+
+适用范围：`db/migrations/` 下所有 goose 迁移文件。新建或修改表结构前必须遵守以下规则。
+
+## 1. 表名与字段名命名
+
+### 1.1 通用前缀
+
+所有自定义对象名称必须带“按对象类型区分”的固定前缀，一看名称即可知道对象类型：
+
+| 对象 | 前缀 | 示例 |
+| --- | --- | --- |
+| 表 | `t_` | `t_user`、`t_order_item` |
+| 枚举类型 | `e_` | `e_status`、`e_gender` |
+| 视图 / 物化视图 | `v_` | `v_user_summary` |
+| 函数 / 存储过程 | `fn_` | `fn_set_mod_time` |
+| 触发器 | `trg_` | `trg_mod_time` |
+| 序列 | `seq_` | `seq_biz_no` |
+
+- 前缀之后的名称部分遵循下文的单数、缩写、蛇形规则。
+- 这些前缀只用于数据库对象，用来区分系统目录对象与业务对象。应用层模型、DTO、枚举类型去掉 `t_` / `e_` 等前缀后再映射，例如表 `t_user` 对应模型 `User`，枚举 `e_user_level` 对应 `UserLevel`。
+- 字段名不加前缀；`id`、`add_time`、`mod_time`、`deleted`、`del_time` 等固定字段保持原名。
+- 索引、主键、唯一约束、检查约束、外键由数据库自动命名，不加前缀（见第 8 节）。
+- 表名因带 `t_` 前缀，不会与 `user` 等 PostgreSQL 保留字冲突，无需加双引号。
+
+### 1.2 单数与缩写
+
+- 表名、字段名一律使用单数名词，禁止复数形式。
+  - 推荐：`t_user`、`t_order_item`、`tag_id`
+  - 避免：`t_users`、`t_order_items`、`tags`
+- 在符合行业通用共识的前提下，可使用简化缩写，保持简短一致：
+  - 示例：`context` → `ctx`、`resource` → `res`、`config` → `cfg`、`description` → `desc`、`system` → `sys`、`department` → `dept`
+  - 只使用广为人知的缩写，不自创含义不明的缩写。
+- 统一使用小写蛇形命名（`snake_case`）。
+
+## 2. 主键
+
+- 每张表必须有名为 `id` 的主键列，类型为 `UUID`。
+- 默认值必须为 `uuidv7()`（PostgreSQL 18+ 原生函数；低版本需先通过迁移引入等价函数/扩展）。
+- 禁止使用自增整数、`SERIAL`、`IDENTITY` 或 `uuid_generate_v4()` / `gen_random_uuid()` 作为主键。
+
+```sql
+id UUID PRIMARY KEY DEFAULT uuidv7()
+```
+
+## 3. 通用审计与软删除字段
+
+每张表必须包含以下 4 个字段，且命名固定：
+
+| 字段 | 类型 | 约束 / 默认值 | 含义 |
+| --- | --- | --- | --- |
+| `add_time` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | 新增时间 |
+| `mod_time` | `TIMESTAMPTZ` | `NOT NULL DEFAULT now()` | 最后修改时间（更新时由应用或触发器维护） |
+| `deleted` | `BOOLEAN` | `NOT NULL DEFAULT false` | 软删除标识 |
+| `del_time` | `TIMESTAMPTZ` | 可空，默认 `NULL` | 删除时间，仅在 `deleted = true` 时有值 |
+
+- 业务删除一律软删除：置 `deleted = true` 并写入 `del_time`，禁止物理 `DELETE`（数据归档/清理任务除外，需单独说明）。
+- 查询默认必须带 `deleted = false` 条件。
+- 禁止使用 `created_at` / `updated_at` / `deleted_at` 等其他命名。
+
+## 4. 字符串类型与长度
+
+- 业务字符串优先使用定长语义的 `VARCHAR(n)` / `CHAR(n)`，按字段实际含义选定合理上限；**非必要不使用 `TEXT`**。
+- `TEXT` 仅用于确无固定上限、且体量可能很大的内容（如长文详情、经营范围全文、原始报文、大段 JSON 文本）。URL、手机号、姓名、证件号、备注、编码类字段一律不用 `TEXT`。
+- 长度按业务常规取值，同一语义在全库保持一致。常用参考：
+
+| 语义 | 推荐类型 | 说明 |
+| --- | --- | --- |
+| 手机号 | `CHAR(11)` | 国内 11 位 |
+| 身份证号 | `VARCHAR(18)` | 18 位公民身份号码 |
+| 姓名 / 昵称 / 登录名 | `VARCHAR(64)` | 含少量特殊字符余量 |
+| 公司名称 | `VARCHAR(128)` | |
+| 税号 / 统一社会信用代码 | `VARCHAR(32)` | |
+| 职位 / 角色编码 / 菜单权限标识 | `VARCHAR(64)` | |
+| 短备注 / 操作理由 | `VARCHAR(255)` | |
+| 图片 / 文件 URL | `VARCHAR(512)` | |
+| 路由 / 菜单路径 | `VARCHAR(255)` | |
+| 密码哈希 | `VARCHAR(255)` | 存储哈希，禁止明文 |
+| 省市区 / 归属地 | `VARCHAR(64)` | |
+| 详细地址 | `VARCHAR(255)` | |
+
+- 上表为默认参考，若业务有明确更严或更宽的限制，以业务为准，并在同语义字段间保持一致。
+
+## 5. 可空性与默认值
+
+- **不是所有字段都要 `NOT NULL`。** 仅对“插入时必须存在、业务上不允许缺失”的字段加 `NOT NULL`（如主键关联的外键、事实唯一标识、本行成立所必需的核心属性）。可选资料、事后补全、解除后才填写的字段保持可空，用 `NULL` 表示未设置。
+- **不是所有 `NOT NULL` 字段都要有 `DEFAULT`。** 默认值只给“有明确、稳定的业务初值”的字段（如等级默认 `l1`、认证默认 `unverified`、审计字段的 `now()` / `false`）。需要调用方显式传入的必填项（如手机号、税号、限制状态）写 `NOT NULL` 且不设默认值，避免静默写入空串或占位值掩盖缺参。
+- 禁止用 `NOT NULL DEFAULT ''`（或同类空占位）把“未填写”伪装成已填写；可选字符串直接可空，不要默认空串。
+- 固定审计字段（第 3 节）的 `NOT NULL` + 默认值约定不变，不受本节“按需约束”影响。
+
+```sql
+-- goose 指令与说明性规则示例可使用行注释；迁移内对象说明见第 7 节
+phone   CHAR(11)     NOT NULL
+tax_no  VARCHAR(32)  NOT NULL
+
+user_level e_user_level NOT NULL DEFAULT 'l1'
+
+nick_name VARCHAR(64)
+remark    VARCHAR(255)
+release_reason VARCHAR(255)
+```
+
+## 6. 枚举与分类类型
+
+- 所有“状态 / 类型 / 分类”类字段必须使用 PostgreSQL `ENUM` 类型（`CREATE TYPE ... AS ENUM (...)`）。
+- 禁止用数字（如 `0/1/2`）、魔法字符串或无约束字符串列表示枚举含义。
+- 枚举值使用语义清晰的小写英文单词（如 `'active'`、`'disabled'`），蛇形命名。
+
+### 6.1 枚举复用与命名
+
+- 新增枚举前，必须先检查现有迁移及数据库中是否已存在相同或相似语义的枚举（搜索 `CREATE TYPE` / `ALTER TYPE`）：
+  - 已有可复用的枚举：直接复用，不重复定义。
+  - 已有枚举仅缺少个别值：使用 `ALTER TYPE ... ADD VALUE` 扩展，而不是新建。
+- 枚举类型名必须带 `e_` 前缀，且名称部分保持通用，不绑定具体表名。
+  - 推荐：`e_status`、`e_gender`、`e_enable_state`。
+  - 避免：`e_user_status`、`e_order_type` 这类与某张表强绑定的名称（除非语义确实只属于该业务概念）；也不要使用无前缀名称（如 `status_enum`）。
+- Down 迁移中，仅在该枚举由本迁移创建时才 `DROP TYPE`。
+
+## 7. 对象注释（DDL 可查）
+
+所有自定义对象在创建后必须写入可进入系统目录的注释，供 `\d+`、`obj_description` / `col_description`、数据字典与代码生成工具直接查询。注释使用中文，语义完整、可独立阅读。
+
+必须注释的对象：
+
+| 对象 | 写法 | 要求 |
+| --- | --- | --- |
+| 表 / 视图 | `COMMENT ON TABLE t_xxx IS '...';` | 说明表的业务职责、与主实体的关系 |
+| 字段 | `COMMENT ON COLUMN t_xxx.col IS '...';` | 每个字段都要注释，含 `id` 与审计字段 |
+| 枚举类型 | `COMMENT ON TYPE e_xxx IS '...';` | 说明类型用途，并逐项写明枚举值含义 |
+| 函数 / 存储过程 | `COMMENT ON FUNCTION fn_xxx(...) IS '...';` | 说明入参、返回值与副作用 |
+| 触发器 | `COMMENT ON TRIGGER trg_xxx ON t_xxx IS '...';` | 说明触发时机与行为 |
+| 序列 | `COMMENT ON SEQUENCE seq_xxx IS '...';` | 若迁移中显式创建序列 |
+
+- **禁止用 SQL 文件行注释（`-- ...`）代替对象注释。** `--` 不会写入数据库，无法被 DDL 查询；迁移文件中的 `--` 仅允许用于 goose 指令（如 `-- +goose Up`、`-- +goose Down`、`-- +goose StatementBegin`）。
+- 枚举值本身不能单独 `COMMENT`，必须把各取值含义写进对应 `COMMENT ON TYPE`。
+- 新增或变更表、字段、枚举、函数时，同步补齐或更新注释；删除对象时注释随对象一起消失，无需单独 `DROP COMMENT`。
+- 字段注释写清业务含义；外键字段注明指向哪张表的主键；可空字段如“解除后填写”“软删除时写入”等生命周期也写进注释。
+
+```sql
+COMMENT ON TYPE e_status IS '通用启用状态：active-启用，disabled-停用';
+COMMENT ON TABLE t_example IS '示例表';
+COMMENT ON COLUMN t_example.id IS '主键';
+COMMENT ON COLUMN t_example.name IS '名称';
+COMMENT ON COLUMN t_example.status IS '启用状态';
+```
+
+## 8. 索引、约束、外键命名
+
+- 不手动指定索引、主键、唯一约束、检查约束、外键的名称，交由数据库自动生成。
+- 优先使用列级/内联声明：`UNIQUE`、`REFERENCES t_other(id)`、`CHECK (...)`，不要写 `CONSTRAINT <name>`。
+- 单独创建索引时使用 `CREATE INDEX ON table (col);`，省略索引名。
+- 联合唯一索引已以某列为最左前缀、且查询条件与该索引的部分条件一致时，不必再为该列单独建普通索引。
+- 业务查询默认过滤软删除时，部分唯一索引使用 `WHERE NOT deleted`；需要覆盖已删除历史行或支撑父表物理变更时，再评估不带该条件的索引。
+- 例外：数据库语法必须指定名称才能完成的场景（如 `ALTER TABLE ... DROP CONSTRAINT`），应先查询系统目录获取实际名称，或改用不依赖名称的写法。
+
+## 9. 内部账号与操作人
+
+- 后台内部人员与 C 端用户分表存放：系统用户使用 `t_sys_user`，C 端业务用户使用 `t_user`，禁止把后台操作人 ID 指向 `t_user`。
+- 组织与授权拆成独立表：部门 `t_dept`、角色 `t_role`、菜单 `t_menu`，以及用户-角色、角色-菜单、角色-部门等关联表；关联表同样遵守主键、审计软删除与注释规范。
+- 业务表中的操作人、审核人、释放人等内部人员字段，外键统一关联 `t_sys_user (id)`，并在字段注释中写明指向系统用户。
+- 限制类记录同时保留操作人与释放人：施加限制时写入操作人；解除限制时写入释放人、解除理由与解除时间，未解除前释放相关字段保持可空。
+
+## 10. 迁移文件规范
+
+- 使用 goose 格式：`-- +goose Up` / `-- +goose Down`，Down 必须可完整回滚。
+- 文件命名：`NNNNN_动作_对象.sql`，对象部分不带前缀，如 `00002_create_order.sql`（对应表 `t_order`）。
+- 一个迁移只做一类事情，不修改已发布的历史迁移，变更通过新增迁移完成。
+- 外键依赖的表必须先于引用方创建；同一迁移内按依赖顺序建表，Down 按相反顺序删除。
+
+## 11. 建表模板
+
+```sql
+-- +goose Up
+CREATE TYPE e_status AS ENUM ('active', 'disabled');
+COMMENT ON TYPE e_status IS '通用启用状态：active-启用，disabled-停用';
+
+CREATE TABLE t_example (
+    id       UUID         PRIMARY KEY DEFAULT uuidv7(),
+    name     VARCHAR(64)  NOT NULL,
+    status   e_status     NOT NULL DEFAULT 'active',
+    remark   VARCHAR(255),
+    add_time TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    mod_time TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    deleted  BOOLEAN      NOT NULL DEFAULT false,
+    del_time TIMESTAMPTZ
+);
+
+COMMENT ON TABLE t_example IS '示例表';
+COMMENT ON COLUMN t_example.id IS '主键';
+COMMENT ON COLUMN t_example.name IS '名称';
+COMMENT ON COLUMN t_example.status IS '启用状态';
+COMMENT ON COLUMN t_example.remark IS '备注';
+COMMENT ON COLUMN t_example.add_time IS '新增时间';
+COMMENT ON COLUMN t_example.mod_time IS '最后修改时间';
+COMMENT ON COLUMN t_example.deleted IS '软删除标识';
+COMMENT ON COLUMN t_example.del_time IS '删除时间，仅 deleted = true 时有值';
+
+-- +goose Down
+DROP TABLE t_example;
+DROP TYPE e_status;
+```
